@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from app.core.duckdb_manager import duckdb_manager
 from app.core.etl_pipeline import etl_pipeline
+from app.core.etl_pipeline_simple import simple_etl_pipeline
 from app.core.models_simple import PaginatedResponse
 
 
@@ -546,6 +547,29 @@ async def trigger_data_sync(
     except Exception as e:
         logger.error(f"ETL synchronization failed: {str(e)}")
         raise HTTPException(status_code=500, detail=f"ETL synchronization failed: {str(e)}")
+
+
+@router.post("/sync/test", response_model=AnalyticsResponse)
+async def trigger_test_sync():
+    """Trigger simplified test data initialization for DuckDB."""
+    try:
+        logger.info("Triggering test data initialization")
+
+        # Run simplified ETL pipeline
+        sync_result = await simple_etl_pipeline.initialize_test_data()
+
+        return AnalyticsResponse(
+            success=sync_result['status'] == 'completed',
+            message=f"Test data initialization {sync_result['status']}",
+            data={
+                'sync_result': sync_result,
+                'database_stats': duckdb_manager.get_database_stats()
+            }
+        )
+
+    except Exception as e:
+        logger.error(f"Test data initialization failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Test data initialization failed: {str(e)}")
 
 
 @router.get("/database/stats", response_model=AnalyticsResponse)
