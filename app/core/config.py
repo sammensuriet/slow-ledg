@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     exchange_rate_api_key: Optional[str] = os.getenv("EXCHANGE_RATE_API_KEY")
     exchange_rate_api_url: str = "https://api.exchangerate-api.com/v4/latest/"
 
+    # DuckDB configuration
+    duckdb_path: str = os.getenv("DUCKDB_PATH",
+        "/opt/slow-ledg/data/warehouse.duckdb" if environment == "production"
+        else "./tmp/slow-ledg/data/warehouse.duckdb")
+
     # GDPR compliance
     data_retention_days: int = int(os.getenv("DATA_RETENTION_DAYS", "2555"))  # 7 years
     anonymization_enabled: bool = os.getenv("ANONYMIZATION_ENABLED", "true").lower() == "true"
