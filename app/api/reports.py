@@ -9,8 +9,9 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import ValidationError
 
 from app.core.ledger import ledger, LedgerError
-from app.core.models import (
-    BalanceSheet, IncomeStatement, ApiResponse
+from app.core.models_simple import (
+    GenerateBalanceSheetRequest, GenerateBalanceSheetResponse,
+    GenerateIncomeStatementRequest, GenerateIncomeStatementResponse, ApiResponse
 )
 
 router = APIRouter()

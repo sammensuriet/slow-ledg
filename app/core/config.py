@@ -16,14 +16,21 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     debug: bool = False
 
+    # Environment
+    environment: str = os.getenv("SLOWLEDG_ENVIRONMENT", "development")
+
     # Ledger configuration
-    ledger_file_path: str = os.getenv("LEDGER_FILE_PATH", "./data/ledger.dat")
-    ledger_price_db_path: Optional[str] = os.getenv("LEDGER_PRICE_DB_PATH", "./data/prices.db")
+    ledger_file_path: str = os.getenv("LEDGER_FILE_PATH",
+        "/opt/slow-ledg/data/production.ledger" if environment == "production"
+        else "./data/production.ledger")
+    ledger_price_db_path: Optional[str] = os.getenv("LEDGER_PRICE_DB_PATH",
+        "/opt/slow-ledg/data/prices.db" if environment == "production"
+        else "./data/prices.db")
 
     # API configuration
-    api_host: str = "0.0.0.0"
-    api_port: int = 8000
-    api_prefix: str = "/api/v1"
+    api_host: str = os.getenv("API_HOST", "0.0.0.0")
+    api_port: int = int(os.getenv("API_PORT", "9501"))
+    api_prefix: str = os.getenv("API_PREFIX", "/api/v1")
 
     # Security
     secret_key: str = os.getenv("SECRET_KEY", "your-secret-key-change-in-production")
@@ -38,12 +45,22 @@ class Settings(BaseSettings):
     anonymization_enabled: bool = os.getenv("ANONYMIZATION_ENABLED", "true").lower() == "true"
 
     # Logging
-    log_level: str = os.getenv("LOG_LEVEL", "INFO")
-    log_file: Optional[str] = os.getenv("LOG_FILE", "logs/app.log")
+    log_level: str = os.getenv("LOG_LEVEL", "INFO" if environment == "production" else "DEBUG")
+    log_file: Optional[str] = os.getenv("LOG_FILE",
+        "/opt/slow-ledg/logs/production.log" if environment == "production"
+        else "logs/app.log")
+
+    # Production settings
+    enable_cors: bool = os.getenv("ENABLE_CORS", "true").lower() == "true"
+    enable_swagger_docs: bool = os.getenv("ENABLE_SWAGGER_DOCS", "false" if environment == "production" else "true")
+    validate_responses: bool = os.getenv("SLOWLEDG_VALIDATE_RESPONSES", "true").lower() == "true"
+    log_requests: bool = os.getenv("SLOWLEDG_LOG_REQUESTS", "false").lower() == "true"
+    log_responses: bool = os.getenv("SLOWLEDG_LOG_RESPONSES", "false").lower() == "true"
 
     class Config:
         env_file = ".env"
         case_sensitive = False
+        extra = "ignore"  # Allow extra fields in env file
 
 
 @lru_cache()

@@ -17,9 +17,9 @@ from typing import List, Optional, Dict, Any, Tuple
 import json
 
 from app.core.config import settings
-from app.core.models import (
+from app.core.models_simple import (
     Transaction, Posting, Account, AccountBalance, TransactionStatus,
-    ExchangeRate, InventoryItem, BalanceSheet, IncomeStatement
+    Asset, InventoryItem
 )
 
 
@@ -397,7 +397,7 @@ class LedgerWrapper:
         except Exception as e:
             raise LedgerError(f"Failed to get transactions: {str(e)}")
 
-    async def get_balance_sheet(self, as_of_date: Optional[date] = None) -> BalanceSheet:
+    async def get_balance_sheet(self, as_of_date: Optional[date] = None) -> Dict[str, Any]:
         """
         Generate balance sheet report.
 
@@ -425,15 +425,15 @@ class LedgerWrapper:
             liabilities = self._parse_account_balances(liabilities_output)
             equity = self._parse_account_balances(equity_output)
 
-            return BalanceSheet(
-                as_of_date=as_of_date or date.today(),
-                assets={"assets": assets},
-                liabilities={"liabilities": liabilities},
-                equity={"equity": equity},
-                total_assets={"USD": sum(a.balance for a in assets)},
-                total_liabilities={"USD": sum(l.balance for l in liabilities)},
-                total_equity={"USD": sum(e.balance for e in equity)}
-            )
+            return {
+                "as_of_date": as_of_date or date.today(),
+                "assets": {"assets": assets},
+                "liabilities": {"liabilities": liabilities},
+                "equity": {"equity": equity},
+                "total_assets": {"USD": sum(a.balance for a in assets)},
+                "total_liabilities": {"USD": sum(l.balance for l in liabilities)},
+                "total_equity": {"USD": sum(e.balance for e in equity)}
+            }
 
         except Exception as e:
             raise LedgerError(f"Failed to generate balance sheet: {str(e)}")

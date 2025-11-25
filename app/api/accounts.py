@@ -8,8 +8,8 @@ from fastapi import APIRouter, HTTPException, Query, Path
 from pydantic import ValidationError
 
 from app.core.ledger import ledger, LedgerError
-from app.core.models import (
-    Account, AccountBalance, ApiResponse, PaginatedResponse
+from app.core.models_simple import (
+    Account, AccountBalance, GetAccountBalanceRequest, GetAccountBalanceResponse, ListAccountsResponse, ApiResponse, PaginatedResponse
 )
 
 router = APIRouter()

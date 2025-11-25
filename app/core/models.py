@@ -2,12 +2,12 @@
 Pydantic models for slow-ledg API
 """
 
-from datetime import date, datetime, Optional
+from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Optional, Dict, Any
 from enum import Enum
 
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class AccountingMethod(str, Enum):
@@ -95,7 +95,8 @@ class Transaction(BaseAccountingModel):
     method: AccountingMethod = Field(default=AccountingMethod.ACCRUAL)
     metadata: Optional[Dict[str, Any]] = None
 
-    @validator('postings')
+    @field_validator('postings')
+    @classmethod
     def validate_postings(cls, v):
         """Validate that postings balance."""
         if len(v) < 2:
