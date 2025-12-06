@@ -126,7 +126,7 @@ async def root():
 
 
 # Import API routers
-from app.api import simple, health, analytics
+from app.api import simple, health, analytics, templates, transactions, accounts
 
 # Include routers
 app.include_router(
@@ -145,6 +145,24 @@ app.include_router(
     analytics.router,
     prefix=f"{settings.api_prefix}/analytics",
     tags=["analytics", "business-intelligence"]
+)
+
+app.include_router(
+    templates.router,
+    prefix=f"{settings.api_prefix}",
+    tags=["templates", "account-charter", "business-setup"]
+)
+
+app.include_router(
+    transactions.router,
+    prefix=f"{settings.api_prefix}/transactions",
+    tags=["transactions"]
+)
+
+app.include_router(
+    accounts.router,
+    prefix=f"{settings.api_prefix}/accounts",
+    tags=["accounts"]
 )
 
 
