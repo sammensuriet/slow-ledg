@@ -167,11 +167,11 @@ async def list_account_types():
         {"type": "expenses", "description": "Expense accounts"}
     ]
 
-    return ApiResponse(
-        success=True,
-        message="Account types retrieved",
-        data=account_types
-    )
+    return {
+        "success": True,
+        "message": "Account types retrieved",
+        "data": account_types
+    }
 
 
 @router.get("/{account_name}/transactions")

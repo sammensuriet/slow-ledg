@@ -194,10 +194,11 @@ class ApiResponse(BaseModel):
 
 class PaginatedResponse(BaseModel):
     """Paginated response model."""
-    success: bool
-    data: Optional[Dict[str, Any]] = None
-    errors: Optional[List[str]] = None
-    pagination: Optional[Dict[str, Any]] = None
+    items: List[Any]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
 
 
 # Additional API response models

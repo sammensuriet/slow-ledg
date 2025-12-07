@@ -9,10 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import ValidationError
 
 from app.core.ledger import ledger, LedgerError
-from app.core.models_simple import (
-    GenerateBalanceSheetRequest, GenerateBalanceSheetResponse,
-    GenerateIncomeStatementRequest, GenerateIncomeStatementResponse, ApiResponse
-)
+from app.core.models_simple import ApiResponse
 
 router = APIRouter()
 
@@ -36,7 +33,7 @@ async def get_balance_sheet(
         return ApiResponse(
             success=True,
             message="Balance sheet generated successfully",
-            data=balance_sheet.dict()
+            data=balance_sheet
         )
 
     except LedgerError as e:
@@ -66,20 +63,20 @@ async def get_income_statement(
         default_start = date(date.today().year, 1, 1)  # Start of current year
         default_end = date.today()
 
-        income_statement = IncomeStatement(
-            period_start=period_start or default_start,
-            period_end=period_end or default_end,
-            revenue={},
-            expenses={},
-            total_revenue={"USD": 0},
-            total_expenses={"USD": 0},
-            net_income={"USD": 0}
-        )
+        income_statement = {
+            "period_start": (period_start or default_start).isoformat(),
+            "period_end": (period_end or default_end).isoformat(),
+            "revenue": {},
+            "expenses": {},
+            "total_revenue": {"USD": 0},
+            "total_expenses": {"USD": 0},
+            "net_income": {"USD": 0}
+        }
 
         return ApiResponse(
             success=True,
             message="Income statement generated successfully",
-            data=income_statement.dict()
+            data=income_statement
         )
 
     except Exception as e:
@@ -287,8 +284,8 @@ async def list_available_reports():
         }
     ]
 
-    return ApiResponse(
-        success=True,
-        message="Available reports retrieved",
-        data=reports
-    )
+    return {
+        "success": True,
+        "message": "Available reports retrieved",
+        "data": reports
+    }

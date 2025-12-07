@@ -43,8 +43,10 @@ class LedgerWrapper:
         Args:
             ledger_file: Path to ledger file (uses config default if None)
         """
-        self.ledger_file = Path(ledger_file or settings.ledger_file_path)
-        self.price_db = Path(settings.ledger_price_db_path) if settings.ledger_price_db_path else None
+        ledger_path = ledger_file or settings.ledger_file_path
+        # Convert to absolute path to avoid path duplication issues
+        self.ledger_file = Path(ledger_path).resolve()
+        self.price_db = Path(settings.ledger_price_db_path).resolve() if settings.ledger_price_db_path else None
 
         # Ensure data directory exists
         self.ledger_file.parent.mkdir(parents=True, exist_ok=True)
