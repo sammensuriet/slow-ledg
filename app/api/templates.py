@@ -15,6 +15,7 @@ from app.core.models_templates import (
     CustomizationRequest, CountryCode, BusinessType
 )
 from app.core.models_simple import ApiResponse, PaginatedResponse
+from app.core.models_sie import SIEFormatVersion
 
 router = APIRouter()
 
@@ -483,3 +484,271 @@ async def preview_template(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to generate template preview: {str(e)}")
+
+
+@router.post("/templates/{template_id}/export/sie", response_model=ApiResponse)
+async def export_template_to_sie(
+    template_id: str = Path(..., description="Template identifier"),
+    format_version: SIEFormatVersion = Query(SIEFormatVersion.SIE5, description="SIE format version"),
+    company_name: str = Query("Demo Company", description="Company name for export"),
+    opening_balances: Optional[Dict[str, float]] = Body(None, description="Opening balances by account ID")
+):
+    """
+    Export template to SIE format.
+
+    Args:
+        template_id: Template identifier
+        format_version: SIE format version (SIE4 or SIE5)
+        company_name: Company name for the export
+        opening_balances: Optional opening balances by account ID
+
+    Returns:
+        SIE export data
+    """
+    try:
+        # Convert opening balances to Decimal if provided
+        decimal_balances = None
+        if opening_balances:
+            from decimal import Decimal
+            decimal_balances = {
+                account_id: Decimal(str(balance))
+                for account_id, balance in opening_balances.items()
+            }
+
+        result = template_service.export_template_to_sie(
+            template_id=template_id,
+            format_version=format_version,
+            company_name=company_name,
+            opening_balances=decimal_balances
+        )
+
+        if not result.success:
+            raise HTTPException(status_code=400, detail=result.errors)
+
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to export template to SIE: {str(e)}")
+
+
+@router.post("/businesses/export/sie", response_model=ApiResponse)
+async def export_business_to_sie(
+    business_structure: Dict[str, Any] = Body(..., description="Business structure data"),
+    format_version: SIEFormatVersion = Query(SIEFormatVersion.SIE5, description="SIE format version")
+):
+    """
+    Export business structure to SIE format.
+
+    Args:
+        business_structure: Business structure data
+        format_version: SIE format version
+
+    Returns:
+        SIE export data
+    """
+    try:
+        result = template_service.export_business_to_sie(
+            business_structure=business_structure,
+            format_version=format_version
+        )
+
+        if not result.success:
+            raise HTTPException(status_code=400, detail=result.errors)
+
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to export business to SIE: {str(e)}")
+
+
+@router.get("/templates/{template_id}/validate/sie", response_model=ApiResponse)
+async def validate_template_sie_compatibility(
+    template_id: str = Path(..., description="Template identifier")
+):
+    """
+    Validate template for SIE compatibility.
+
+    Args:
+        template_id: Template identifier
+
+    Returns:
+        SIE compatibility validation result
+    """
+    try:
+        template = template_service.get_template(template_id)
+
+        if not template:
+            raise HTTPException(status_code=404, detail=f"Template '{template_id}' not found")
+
+        result = template_service.validate_sie_compatibility(template)
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to validate SIE compatibility: {str(e)}")
+
+
+@router.get("/templates/sie/recommendations", response_model=ApiResponse)
+async def get_sie_template_recommendations():
+    """
+    Get SIE-recommended templates for Swedish market.
+
+    Returns:
+        List of SIE-compatible templates
+    """
+    try:
+        from app.core.models_templates import CountryCode
+
+        recommendations = template_service.get_sie_template_recommendations(CountryCode.SWEDEN)
+
+        return ApiResponse(
+            success=True,
+            message=f"Found {len(recommendations)} SIE-compatible templates",
+            data={
+                "recommendations": [template.dict() for template in recommendations],
+                "market": "Swedish",
+                "format_standard": "SIE (Standard Import Export)",
+                "supported_versions": [SIEFormatVersion.SIE4.value, SIEFormatVersion.SIE5.value]
+            }
+        )
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get SIE template recommendations: {str(e)}")
+
+
+@router.get("/sie/formats", response_model=ApiResponse)
+async def get_sie_format_info():
+    """
+    Get information about supported SIE formats.
+
+    Returns:
+        SIE format information
+    """
+    try:
+        formats = [
+            {
+                "version": "SIE4",
+                "name": "SIE 4",
+                "format": "Text",
+                "description": "Text-based format, widely compatible with older Swedish accounting systems",
+                "advantages": [
+                    "Simple text format",
+                    "Human readable",
+                    "Broad compatibility with Swedish systems",
+                    "Smaller file sizes"
+                ],
+                "use_cases": [
+                    "Data import to legacy systems",
+                    "Manual review and editing",
+                    "Integration with older accounting software"
+                ]
+            },
+            {
+                "version": "SIE5",
+                "name": "SIE 5",
+                "format": "XML",
+                "description": "XML-based format, modern and extensible",
+                "advantages": [
+                    "Better data validation",
+                    "More comprehensive data model",
+                    "Extensible structure",
+                    "Better support for international features"
+                ],
+                "use_cases": [
+                    "Modern accounting systems",
+                    "Web-based integrations",
+                    "Complex financial data exchange",
+                    "International compliance"
+                ]
+            }
+        ]
+
+        return ApiResponse(
+            success=True,
+            message="SIE format information retrieved",
+            data={
+                "formats": formats,
+                "default_format": SIEFormatVersion.SIE5.value,
+                "standard_info": {
+                    "name": "SIE (Standard Import Export)",
+                    "description": "Swedish national standard for accounting data exchange",
+                    "maintained_by": "SIE-format Group (Swedish accounting software vendors)",
+                    "official_website": "https://sie-format.se/",
+                    "primary_market": "Sweden",
+                    "advantages_over_xbrl": [
+                        "More compact (20x smaller than XBRL)",
+                        "Simpler structure for accounting data",
+                        "Swedish market specific",
+                        "Widely adopted in Swedish accounting ecosystem"
+                    ]
+                }
+            }
+        )
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get SIE format info: {str(e)}")
+
+
+@router.get("/sie/account-types", response_model=ApiResponse)
+async def get_sie_account_types():
+    """
+    Get SIE account type information.
+
+    Returns:
+        SIE account types and their mappings
+    """
+    try:
+        account_types = [
+            {
+                "sie_type": "T",
+                "name": "Tillgångar (Assets)",
+                "okfibi_type": "asset",
+                "account_range": "1000-1999",
+                "description": "Company assets including cash, accounts receivable, inventory, and fixed assets"
+            },
+            {
+                "sie_type": "S",
+                "name": "Skulder (Liabilities)",
+                "okfibi_type": "liability",
+                "account_range": "2000-2999",
+                "description": "Company liabilities including accounts payable, loans, and tax obligations"
+            },
+            {
+                "sie_type": "E",
+                "name": "Eget kapital (Equity)",
+                "okfibi_type": "equity",
+                "account_range": "3000-3999",
+                "description": "Owner's equity including share capital and retained earnings"
+            },
+            {
+                "sie_type": "I",
+                "name": "Intäkter (Income/Revenue)",
+                "okfobi_type": "revenue",
+                "account_range": "4000-5999",
+                "description": "Revenue and other income sources"
+            },
+            {
+                "sie_type": "K",
+                "name": "Kostnader (Expenses)",
+                "okfobi_type": "expense",
+                "account_range": "6000-8999",
+                "description": "Operating expenses, costs, and other expenditures"
+            }
+        ]
+
+        return ApiResponse(
+            success=True,
+            message="SIE account types retrieved",
+            data={
+                "account_types": account_types,
+                "note": "SIE uses Swedish account types with 4-digit account numbers following BAS standards"
+            }
+        )
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get SIE account types: {str(e)}")

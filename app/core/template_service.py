@@ -15,6 +15,10 @@ from app.core.models_templates import (
     CustomizationRequest, TemplateAccount, CountryCode, BusinessType
 )
 from app.core.models_simple import ApiResponse
+from app.core.models_sie import (
+    SIEDocument, SIEAccount, SIEBalance, SIEFileInfo, SIEFormatVersion,
+    SIEExporter, SIEAccountMapper
+)
 
 logger = logging.getLogger(__name__)
 
@@ -393,6 +397,295 @@ class TemplateService:
         scored_templates.sort(key=lambda x: x[1], reverse=True)
 
         return [template for template, score in scored_templates if score > 0]
+
+    def export_template_to_sie(self, template_id: str,
+                              format_version: SIEFormatVersion = SIEFormatVersion.SIE5,
+                              company_name: str = "Demo Company",
+                              opening_balances: Optional[Dict[str, Decimal]] = None) -> ApiResponse:
+        """
+        Export template to SIE format.
+
+        Args:
+            template_id: Template identifier
+            format_version: SIE format version (SIE4 or SIE5)
+            company_name: Company name for the export
+            opening_balances: Optional account opening balances
+
+        Returns:
+            SIE export data
+        """
+        try:
+            template = self.get_template(template_id)
+            if not template:
+                return ApiResponse(
+                    success=False,
+                    message="Template not found",
+                    errors=[f"Template '{template_id}' does not exist"]
+                )
+
+            # Generate Swedish account numbers
+            account_mapping = SIEAccountMapper.generate_swedish_account_numbers(template.accounts)
+
+            # Convert template accounts to SIE accounts
+            sie_accounts = []
+            for account in template.accounts:
+                sie_account = SIEAccountMapper.map_to_sie_account(
+                    account,
+                    account_mapping[account.account_id]
+                )
+                sie_accounts.append(sie_account)
+
+            # Create opening balances if provided
+            sie_opening_balances = None
+            if opening_balances:
+                sie_opening_balances = []
+                for account_id, balance in opening_balances.items():
+                    if account_id in account_mapping:
+                        sie_balance = SIEBalance(
+                            account_number=account_mapping[account_id],
+                            balance=balance
+                        )
+                        sie_opening_balances.append(sie_balance)
+
+            # Create SIE document
+            file_info = SIEFileInfo(
+                company_name=company_name,
+                format_version=format_version,
+                financial_year_start=date.today().replace(month=1, day=1),
+                financial_year_end=date.today().replace(month=12, day=31)
+            )
+
+            sie_document = SIEDocument(
+                file_info=file_info,
+                accounts=sie_accounts,
+                opening_balances=sie_opening_balances
+            )
+
+            # Export to requested format
+            if format_version == SIEFormatVersion.SIE5:
+                sie_content = SIEExporter.export_to_sie5(sie_document)
+            else:
+                sie_content = SIEExporter.export_to_sie4(sie_document)
+
+            return ApiResponse(
+                success=True,
+                message=f"Template exported to {format_version.value} format",
+                data={
+                    "sie_content": sie_content,
+                    "format_version": format_version.value,
+                    "account_mapping": account_mapping,
+                    "template_name": template.name,
+                    "company_name": company_name,
+                    "export_date": datetime.now().isoformat()
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to export template to SIE: {str(e)}")
+            return ApiResponse(
+                success=False,
+                message="Failed to export template to SIE",
+                errors=[str(e)]
+            )
+
+    def export_business_to_sie(self, business_structure: Dict[str, Any],
+                             format_version: SIEFormatVersion = SIEFormatVersion.SIE5) -> ApiResponse:
+        """
+        Export business structure to SIE format.
+
+        Args:
+            business_structure: Business structure data
+            format_version: SIE format version
+
+        Returns:
+            SIE export data
+        """
+        try:
+            company_name = business_structure.get('business_name', 'Unknown Company')
+            accounts_data = business_structure.get('accounts', [])
+
+            # Convert business accounts to template accounts for processing
+            template_accounts = []
+            for account_data in accounts_data:
+                template_account = TemplateAccount(**account_data)
+                template_accounts.append(template_account)
+
+            # Generate Swedish account numbers
+            account_mapping = SIEAccountMapper.generate_swedish_account_numbers(template_accounts)
+
+            # Convert to SIE accounts
+            sie_accounts = []
+            for account in template_accounts:
+                sie_account = SIEAccountMapper.map_to_sie_account(
+                    account,
+                    account_mapping[account.account_id]
+                )
+                sie_accounts.append(sie_account)
+
+            # Create SIE document
+            file_info = SIEFileInfo(
+                company_name=company_name,
+                org_number=business_structure.get('business_registration_number'),
+                format_version=format_version,
+                financial_year_start=date.today().replace(month=1, day=1),
+                financial_year_end=date.today().replace(month=12, day=31),
+                currency=business_structure.get('currency', 'SEK')
+            )
+
+            sie_document = SIEDocument(
+                file_info=file_info,
+                accounts=sie_accounts
+            )
+
+            # Export to requested format
+            if format_version == SIEFormatVersion.SIE5:
+                sie_content = SIEExporter.export_to_sie5(sie_document)
+            else:
+                sie_content = SIEExporter.export_to_sie4(sie_document)
+
+            return ApiResponse(
+                success=True,
+                message=f"Business exported to {format_version.value} format",
+                data={
+                    "sie_content": sie_content,
+                    "format_version": format_version.value,
+                    "account_mapping": account_mapping,
+                    "company_name": company_name,
+                    "export_date": datetime.now().isoformat()
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to export business to SIE: {str(e)}")
+            return ApiResponse(
+                success=False,
+                message="Failed to export business to SIE",
+                errors=[str(e)]
+            )
+
+    def get_sie_template_recommendations(self, country: CountryCode) -> List[TemplateSummary]:
+        """
+        Get SIE-recommended templates for Swedish market.
+
+        Args:
+            country: Country code (should be SE for SIE)
+
+        Returns:
+            List of SIE-compatible templates
+        """
+        if country != CountryCode.SWEDEN:
+            return []
+
+        filters = TemplateFilter(
+            country=CountryCode.SWEDEN,
+            is_active=True
+        )
+
+        templates = self.get_templates(filters)
+
+        # Prioritize templates that would work well with SIE format
+        sie_compatible_templates = []
+        for template in templates:
+            score = 0
+
+            # Check if template has Swedish-focused tags
+            if any(tag in template.tags for tag in ['swedish', 'sie', 'bas', 'scandinavian']):
+                score += 50
+
+            # Check if it's a Swedish template
+            if template.country == CountryCode.SWEDEN:
+                score += 30
+
+            # Check if description mentions SIE or Swedish accounting
+            description_lower = template.description.lower()
+            if any(keyword in description_lower for keyword in ['swedish', 'sie', 'bas', 'k2', 'k3']):
+                score += 20
+
+            if score > 0:
+                sie_compatible_templates.append((template, score))
+
+        # Sort by score
+        sie_compatible_templates.sort(key=lambda x: x[1], reverse=True)
+
+        return [template for template, score in sie_compatible_templates]
+
+    def validate_sie_compatibility(self, template: AccountCharterTemplate) -> ApiResponse:
+        """
+        Validate template for SIE compatibility.
+
+        Args:
+            template: Template to validate
+
+        Returns:
+            SIE compatibility validation result
+        """
+        try:
+            errors = []
+            warnings = []
+
+            # Basic structure validation
+            if not template.accounts:
+                errors.append("Template must have accounts for SIE export")
+
+            # Account count validation
+            if len(template.accounts) < 5:
+                warnings.append("Template has very few accounts for comprehensive SIE export")
+
+            # Account type coverage
+            account_types = set(account.account_type.value for account in template.accounts)
+            required_types = ['asset', 'liability', 'equity', 'revenue', 'expense']
+            missing_types = [atype for atype in required_types if atype not in account_types]
+
+            if missing_types:
+                warnings.append(f"Missing recommended account types for SIE: {missing_types}")
+
+            # Swedish market compatibility
+            if template.country != CountryCode.SWEDEN:
+                warnings.append("Template not specifically designed for Swedish market")
+
+            # Check for SIE-relevant tags
+            sie_tags = ['swedish', 'sie', 'bas', 'k2', 'k3']
+            has_sie_tags = any(tag in template.tags for tag in sie_tags)
+            if not has_sie_tags:
+                warnings.append("Template doesn't have SIE-related tags")
+
+            # Calculate compatibility score
+            compatibility_score = 100.0
+            compatibility_score -= len(errors) * 25.0
+            compatibility_score -= len(warnings) * 5.0
+            compatibility_score = max(0.0, compatibility_score)
+
+            # Generate recommendations
+            recommendations = []
+            if missing_types:
+                recommendations.append(f"Add accounts for missing types: {', '.join(missing_types)}")
+            if not has_sie_tags:
+                recommendations.append(f"Add relevant tags: {', '.join(sie_tags)}")
+            if template.country != CountryCode.SWEDEN:
+                recommendations.append("Consider creating a Swedish-specific version of this template")
+
+            return ApiResponse(
+                success=len(errors) == 0,
+                message="SIE compatibility validation completed",
+                data={
+                    "is_compatible": len(errors) == 0,
+                    "compatibility_score": compatibility_score,
+                    "errors": errors,
+                    "warnings": warnings,
+                    "recommendations": recommendations,
+                    "template_id": template.template_id,
+                    "account_count": len(template.accounts),
+                    "account_types": list(account_types)
+                }
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to validate SIE compatibility: {str(e)}")
+            return ApiResponse(
+                success=False,
+                message="Failed to validate SIE compatibility",
+                errors=[str(e)]
+            )
 
 
 # Global template service instance
