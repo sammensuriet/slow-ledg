@@ -501,7 +501,9 @@ class LedgerWrapper:
             True if ledger is working, False otherwise
         """
         try:
-            _, _, returncode = await self._execute_command(["version"])
+            # Use --version flag instead of 'version' subcommand
+            # ledger doesn't have a 'version' subcommand, it uses --version flag
+            _, _, returncode = await self._execute_command(["--version"])
             return returncode == 0
         except Exception:
             return False

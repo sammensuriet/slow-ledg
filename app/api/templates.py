@@ -2,7 +2,7 @@
 Template API endpoints for account charter system
 """
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Path, Body
 from pydantic import ValidationError
