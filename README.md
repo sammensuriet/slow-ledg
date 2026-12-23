@@ -71,7 +71,78 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 The API will be available at http://localhost:8000
 Auto-documentation at http://localhost:8000/docs
 
-## API Endpoints
+### Configuration (environment variables)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LEDGER_FILE_PATH` | (unset; wrapper refuses to start without it) | Path to the ledger-cli journal file |
+| `API_PREFIX` | `/api/v1` | URL prefix for all API routes |
+| `API_PORT` | `8000` | Documented server port (passed to uvicorn `--port`) |
+| `ENABLE_CORS` | `true` (non-prod) | Enable CORS (`allow_origins=["*"]`) |
+| `ENABLE_SWAGGER_DOCS` | `false` in prod | Serve `/docs` and `/openapi.json` |
+| (commodity fallback) | journal's most common commodity, else `USD` | Commodity reported for accounts without postings |
+
+**Security note:** the API has NO authentication (known gap B-11). Do not
+expose it beyond trusted networks; the SvelteKit dashboard reaches it via
+SSR server-side calls only.
+
+### Serving the real OKI journal (okfibi)
+
+The production deployment for OK IT Consulting ApS serves the OKI-4
+catch-up journal from the okfibi repo (`config/oki/journal-2025-12_2026-11.json`,
+84 validated txns, 2025-12..2026-11, DKK), converted to ledger-cli format:
+
+```bash
+# 1. Convert the okfibi journal to a ledger file (validates balance + bank aggregates)
+python3 scripts/convert_okfibi_journal.py \
+    --journal /path/to/okfibi/config/oki/journal-2025-12_2026-11.json \
+    --out data/production.ledger
+
+# 2. Run the API against it
+LEDGER_FILE_PATH=$PWD/data/production.ledger API_PREFIX=/api/v1 \
+    uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+The converter fails loudly if any transaction does not balance or if the
+bank aggregates (5711/5712 nets) drift from the journal's reconciled
+constants.
+
+#### Journal feed endpoint (transaction-feed integration contract)
+
+`GET /api/v1/transactions` returns grouped transactions with postings[],
+filtered BEFORE pagination (`total` = size of the fully filtered set):
+
+```json
+{
+  "items": [{
+    "id": "oki4-0001",
+    "date": "2025-12-16",
+    "payee": "Selskabskapital OK IT Consulting ApS",
+    "narration": "oki4-0001: Selskabskapital OK IT Consulting ApS",
+    "status": "cleared",
+    "method": "accrual",
+    "postings": [
+      {"account": "Equity:300000 Egenkapital", "amount": -20000.0, "commodity": "DKK"},
+      {"account": "Assets:5711 Lunar hovedkonto", "amount": 20000.0, "commodity": "DKK"}
+    ]
+  }],
+  "total": 84, "limit": 100, "offset": 0, "has_more": false
+}
+```
+
+Query params (all optional): `account` (case-insensitive substring on
+posting account names — a txn matches if ANY posting matches, all postings
+are returned), `payee` (substring), `date_from` / `date_to` (inclusive,
+ISO `YYYY-MM-DD`), `status` (`pending` / `cleared` / `pending_balance`,
+derived from the ledger `*` / `!` markers), `method` (`accrual` matches
+everything; `cash` matches nothing — the journal is accrual-basis and no
+cash transform is performed, a documented Stage-1 limitation), `limit`
+(1..1000, default 100), `offset`.
+
+`GET /api/v1/accounts` lists the chart of accounts with the commodity
+derived from each account's postings.
+
+### API Endpoints
 
 ### Transactions
 - `POST /transactions` - Create transaction

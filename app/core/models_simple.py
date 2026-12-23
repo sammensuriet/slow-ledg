@@ -201,6 +201,30 @@ class PaginatedResponse(BaseModel):
     has_more: bool
 
 
+# Journal feed models (transaction-feed integration contract, PRD Stage 1)
+class JournalPosting(BaseModel):
+    """One posting of a journal transaction."""
+    account: str
+    amount: float
+    commodity: str
+
+
+class JournalTransaction(BaseModel):
+    """A grouped ledger journal transaction as served by GET /api/v1/transactions."""
+    id: str
+    date: str  # ISO YYYY-MM-DD
+    payee: str
+    narration: Optional[str] = None
+    status: TransactionStatus = TransactionStatus.PENDING
+    method: AccountingMethod = AccountingMethod.ACCRUAL
+    postings: List[JournalPosting]
+
+
+class TransactionPage(PaginatedResponse):
+    """PaginatedResponse constrained to journal transactions (drives OpenAPI docs)."""
+    items: List[JournalTransaction]
+
+
 # Additional API response models
 class ListAccountsResponse(BaseModel):
     """Response model for listing accounts."""

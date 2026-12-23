@@ -21,6 +21,7 @@ from app.core.models_simple import (
     Transaction, Posting, Account, AccountBalance, TransactionStatus,
     Asset, InventoryItem
 )
+import hashlib
 
 
 class LedgerError(Exception):
@@ -196,40 +197,192 @@ class LedgerWrapper:
 
         return balances
 
-    def _parse_register_output(self, output: str) -> List[Dict[str, Any]]:
+    # Structured register format: one row per posting, US (\x1f) separated.
+    # %(payee) carries the cleared/pending marker ('*' / '!') as a prefix.
+    REGISTER_LINE_FORMAT = (
+        "%(date)\x1f%(payee)\x1f%(code)\x1f%(note)\x1f%(account)"
+        "\x1f%(amount)\x1f%(commodity)\x1f\n"
+    )
+
+    def _parse_amount(self, amount_raw: str) -> float:
         """
-        Parse ledger register output into transaction dictionaries.
+        Parse a ledger amount string like '-20000.00 DKK' or '−100,00 DKK'
+        into a float number (commodity stripped).
+
+        Args:
+            amount_raw: Raw amount text from ledger register output
+
+        Returns:
+            Signed numeric amount
+        """
+        text = amount_raw.replace("\u2212", "-").replace("\u2013", "-")
+        match = re.search(r"-?[\d][\d,\.\s]*", text)
+        if not match:
+            raise LedgerError(f"unparseable amount: {amount_raw!r}")
+        return float(match.group(0).replace(",", "").replace(" ", ""))
+
+    def _parse_register_journal(self, output: str) -> List[Dict[str, Any]]:
+        """
+        Parse ledger register output (REGISTER_LINE_FORMAT) into grouped
+        transactions with postings[].
+
+        Consecutive rows sharing the same (date, payee, code) belong to the
+        same transaction. The txn code (ledger `(id)`) is the stable
+        transaction id; the first non-empty posting note becomes the
+        narration; the payee marker '*'/'!' maps to status
+        cleared/pending_balance, unmarked to pending.
 
         Args:
             output: Ledger register command output
 
         Returns:
-            List of transaction dictionaries
+            List of transaction dicts (chronological, ascending)
         """
-        transactions = []
-        lines = output.strip().split('\n')
+        transactions: List[Dict[str, Any]] = []
 
-        for line in lines:
-            line = line.strip()
-            if not line:
+        for line in output.splitlines():
+            if not line.strip():
                 continue
+            parts = line.split("\x1f")
+            if len(parts) < 7:
+                continue
+            date_s, payee_raw, code, note, account, amount_raw, commodity = parts[:7]
 
-            # Parse register line
-            # This is a simplified parser - you may need to enhance based on your ledger format
-            parts = line.split(maxsplit=5)
-            if len(parts) >= 6:
+            payee = payee_raw.strip()
+            status = "pending"
+            marker = re.match(r"^([*!])\s*", payee)
+            if marker:
+                status = "cleared" if marker.group(1) == "*" else "pending_balance"
+                payee = payee[marker.end():].strip()
+
+            commodity = commodity.strip() or "USD"
+            posting = {
+                "account": account.strip(),
+                "amount": round(self._parse_amount(amount_raw), 2),
+                "commodity": commodity,
+            }
+
+            key = (date_s, payee, code.strip())
+            if not transactions or (
+                transactions[-1]["date"], transactions[-1]["payee"], transactions[-1].get("_code", "")
+            ) != key:
                 transactions.append({
-                    'date': parts[0],
-                    'payee': parts[1],
-                    'account': parts[2],
-                    'amount': parts[3],
-                    'total': parts[4],
-                    'note': parts[5] if len(parts) > 5 else None
+                    "date": date_s,
+                    "payee": payee,
+                    "narration": None,
+                    "status": status,
+                    "method": "accrual",
+                    "postings": [posting],
+                    "_code": code.strip(),
                 })
+            else:
+                transactions[-1]["postings"].append(posting)
+
+            note = note.strip()
+            if note and not transactions[-1]["narration"]:
+                transactions[-1]["narration"] = note
+
+        # Stable ids: ledger txn code, else hash of date+payee+position
+        for index, txn in enumerate(transactions):
+            txn_id = txn.pop("_code", "")
+            if not txn_id:
+                txn_id = hashlib.sha256(
+                    f"{txn['date']}|{txn['payee']}|{index}".encode("utf-8")
+                ).hexdigest()[:12]
+            txn["id"] = txn_id
+            if txn["narration"] is None:
+                txn["narration"] = None
 
         return transactions
 
-    # Public API methods
+    async def get_journal_transactions(self, account: Optional[str] = None,
+                                       payee: Optional[str] = None,
+                                       date_from: Optional[date] = None,
+                                       date_to: Optional[date] = None,
+                                       status: Optional[str] = None,
+                                       method: Optional[str] = None) -> List[Dict[str, Any]]:
+        """
+        Get the FULL filtered journal (grouped transactions with postings[]).
+
+        Filters are applied server-side over the complete journal so total
+        counts and offset windows are correct regardless of limit.
+
+        Args:
+            account: Case-insensitive substring match on posting account names
+                (a transaction matches if any of its postings matches; all of
+                the transaction's postings are returned)
+            payee: Case-insensitive substring match on payee
+            date_from: Inclusive lower bound on the txn date (ISO YYYY-MM-DD)
+            date_to: Inclusive upper bound on the txn date
+            status: 'pending' | 'cleared' | 'pending_balance' (derived from
+                the ledger cleared marker)
+            method: 'accrual' matches every txn; 'cash' matches none — the
+                journal is kept on the accrual basis, no cash-basis transform
+                is performed (documented Stage-1 limitation)
+
+        Returns:
+            List of transaction dicts (contract TransactionItem shape)
+
+        Raises:
+            LedgerError: If transaction retrieval fails
+        """
+        try:
+            args = ["reg", "--date-format", "%Y-%m-%d", "--format", self.REGISTER_LINE_FORMAT]
+            stdout, stderr, returncode = await self._execute_command(args)
+
+            if returncode != 0:
+                raise LedgerError(f"Failed to get transactions: {stderr}")
+
+            transactions = self._parse_register_journal(stdout)
+
+            # Server-side filtering over the full journal (before pagination)
+            filtered = []
+            for txn in transactions:
+                if payee and payee.lower() not in txn["payee"].lower():
+                    continue
+                if account and not any(
+                    account.lower() in p["account"].lower() for p in txn["postings"]
+                ):
+                    continue
+                txn_date = datetime.strptime(txn["date"], "%Y-%m-%d").date()
+                if date_from and txn_date < date_from:
+                    continue
+                if date_to and txn_date > date_to:
+                    continue
+                if status and txn["status"] != status:
+                    continue
+                if method and txn["method"] != method:
+                    continue
+                filtered.append(txn)
+
+            return filtered
+
+        except LedgerError:
+            raise
+        except Exception as e:
+            raise LedgerError(f"Failed to get transactions: {str(e)}")
+
+    async def get_transactions(self, account: Optional[str] = None,
+                              limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+        """
+        Get transactions from the ledger (grouped, account-filtered).
+
+        Kept for backward compatibility with existing consumers; returns the
+        full filtered set sliced to limit/offset.
+
+        Args:
+            account: Optional account filter
+            limit: Maximum number of transactions
+            offset: Number of transactions to skip
+
+        Returns:
+            List of transaction dictionaries
+
+        Raises:
+            LedgerError: If transaction retrieval fails
+        """
+        transactions = await self.get_journal_transactions(account=account)
+        return transactions[offset:offset + limit]
 
     async def add_transaction(self, transaction: Transaction) -> str:
         """
@@ -302,6 +455,10 @@ class LedgerWrapper:
         """
         Get list of all accounts.
 
+        The commodity of each account is derived from the commodity of its
+        postings in the journal (fallback: the journal's most common
+        commodity) instead of a hardcoded USD default.
+
         Returns:
             List of Account objects
 
@@ -314,6 +471,25 @@ class LedgerWrapper:
             if returncode != 0:
                 raise LedgerError(f"Failed to get accounts: {stderr}")
 
+            # Derive per-account commodities from one journal pass
+            commodity_by_account: Dict[str, str] = {}
+            commodity_counts: Dict[str, int] = {}
+            try:
+                journal = await self.get_journal_transactions()
+                for txn in journal:
+                    for posting in txn["postings"]:
+                        commodity_by_account[posting["account"]] = posting["commodity"]
+                        commodity_counts[posting["commodity"]] = (
+                            commodity_counts.get(posting["commodity"], 0) + 1
+                        )
+            except LedgerError:
+                pass  # fall back to default commodity below
+            default_commodity = "USD"
+            if commodity_counts:
+                default_commodity = sorted(
+                    commodity_counts.items(), key=lambda kv: kv[1], reverse=True
+                )[0][0]
+
             accounts = []
             for account_name in stdout.strip().split('\n'):
                 if account_name.strip():
@@ -321,7 +497,8 @@ class LedgerWrapper:
                     account_type = self._get_account_type(account_name)
                     accounts.append(Account(
                         name=account_name.strip(),
-                        account_type=account_type
+                        account_type=account_type,
+                        commodity=commodity_by_account.get(account_name.strip(), default_commodity)
                     ))
 
             return accounts
@@ -356,48 +533,6 @@ class LedgerWrapper:
 
         except Exception as e:
             raise LedgerError(f"Failed to get account balance: {str(e)}")
-
-    async def get_transactions(self, account: Optional[str] = None,
-                              limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
-        """
-        Get transactions from the ledger.
-
-        Args:
-            account: Optional account filter
-            limit: Maximum number of transactions
-            offset: Number of transactions to skip
-
-        Returns:
-            List of transaction dictionaries
-
-        Raises:
-            LedgerError: If transaction retrieval fails
-        """
-        try:
-            args = ["register"]
-
-            # Add account filter
-            if account:
-                args.append(self._sanitize_input(account))
-
-            # Add limit and offset (ledger may not support offset directly)
-            args.extend(["--limit", str(limit)])
-
-            stdout, stderr, returncode = await self._execute_command(args)
-
-            if returncode != 0:
-                raise LedgerError(f"Failed to get transactions: {stderr}")
-
-            transactions = self._parse_register_output(stdout)
-
-            # Apply offset (simple implementation)
-            if offset > 0:
-                transactions = transactions[offset:]
-
-            return transactions[:limit]
-
-        except Exception as e:
-            raise LedgerError(f"Failed to get transactions: {str(e)}")
 
     async def get_balance_sheet(self, as_of_date: Optional[date] = None) -> Dict[str, Any]:
         """

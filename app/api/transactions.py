@@ -11,7 +11,8 @@ from pydantic import ValidationError
 from app.core.ledger import ledger, LedgerError
 from app.core.models_simple import (
     Transaction, TransactionStatus, AccountingMethod,
-    CreateTransactionRequest, CreateTransactionResponse, ListTransactionsResponse, ApiResponse, PaginatedResponse
+    CreateTransactionRequest, CreateTransactionResponse, ListTransactionsResponse, ApiResponse,
+    PaginatedResponse, TransactionPage
 )
 
 router = APIRouter()
@@ -56,63 +57,55 @@ async def create_transaction(transaction: Transaction):
         raise HTTPException(status_code=500, detail=f"Failed to create transaction: {str(e)}")
 
 
-@router.get("/", response_model=PaginatedResponse)
+@router.get("/", response_model=TransactionPage)
+@router.get("", response_model=TransactionPage)  # no-slash variant (contract path GET /api/v1/transactions)
 async def list_transactions(
-    account: Optional[str] = Query(None, description="Filter by account"),
-    payee: Optional[str] = Query(None, description="Filter by payee"),
-    date_from: Optional[date] = Query(None, description="Filter from date"),
-    date_to: Optional[date] = Query(None, description="Filter to date"),
+    account: Optional[str] = Query(None, description="Filter by account (case-insensitive substring on posting account names)"),
+    payee: Optional[str] = Query(None, description="Filter by payee (case-insensitive substring)"),
+    date_from: Optional[date] = Query(None, description="Filter from date (inclusive, ISO YYYY-MM-DD)"),
+    date_to: Optional[date] = Query(None, description="Filter to date (inclusive, ISO YYYY-MM-DD)"),
     status: Optional[TransactionStatus] = Query(None, description="Filter by status"),
     method: Optional[AccountingMethod] = Query(None, description="Filter by accounting method"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum number of transactions"),
     offset: int = Query(0, ge=0, description="Number of transactions to skip")
 ):
     """
-    List transactions with optional filtering.
+    List journal transactions with optional filtering.
+
+    Filters are applied over the FULL journal before pagination, so `total`
+    is the size of the fully filtered set and `has_more` flips correctly at
+    the last page.
 
     Args:
         account: Optional account filter
         payee: Optional payee filter
-        date_from: Optional start date filter
-        date_to: Optional end date filter
+        date_from: Optional start date filter (inclusive)
+        date_to: Optional end date filter (inclusive)
         status: Optional status filter
         method: Optional accounting method filter
-        limit: Maximum number of results
+        limit: Maximum number of results (1..1000)
         offset: Number of results to skip
 
     Returns:
-        Paginated list of transactions
+        Paginated list of grouped transactions with postings[]
     """
     try:
-        # Get transactions from ledger
-        transactions = await ledger.get_transactions(
+        # Full filtered set first, then paginate (total must reflect the filter)
+        all_transactions = await ledger.get_journal_transactions(
             account=account,
-            limit=limit,
-            offset=offset
+            payee=payee,
+            date_from=date_from,
+            date_to=date_to,
+            status=status.value if status else None,
+            method=method.value if method else None,
         )
 
-        # Apply additional filters (ledger doesn't support all filters natively)
-        filtered_transactions = []
-        for tx in transactions:
-            # Filter by payee
-            if payee and payee.lower() not in tx.get('payee', '').lower():
-                continue
+        total_count = len(all_transactions)
+        page = all_transactions[offset:offset + limit]
+        has_more = offset + len(page) < total_count
 
-            # Filter by date range
-            tx_date = datetime.strptime(tx.get('date', ''), '%Y/%m/%d').date()
-            if date_from and tx_date < date_from:
-                continue
-            if date_to and tx_date > date_to:
-                continue
-
-            filtered_transactions.append(tx)
-
-        # Convert to response format
-        total_count = len(filtered_transactions)
-        has_more = (offset + limit) < total_count
-
-        return PaginatedResponse(
-            items=filtered_transactions,
+        return TransactionPage(
+            items=page,
             total=total_count,
             limit=limit,
             offset=offset,

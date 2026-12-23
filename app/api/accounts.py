@@ -16,6 +16,7 @@ router = APIRouter()
 
 
 @router.get("/", response_model=PaginatedResponse)
+@router.get("", response_model=PaginatedResponse)  # no-slash variant (contract path GET /api/v1/accounts)
 async def list_accounts(
     account_type: Optional[str] = Query(None, description="Filter by account type"),
     parent_account: Optional[str] = Query(None, description="Filter by parent account"),
@@ -192,17 +193,17 @@ async def get_account_transactions(
         List of transactions for the account
     """
     try:
-        transactions = await ledger.get_transactions(
-            account=account_name,
-            limit=limit,
-            offset=offset
+        # Full filtered set for this account, then paginate (correct total)
+        all_transactions = await ledger.get_journal_transactions(
+            account=account_name
         )
 
-        total_count = len(transactions)
-        has_more = (offset + limit) < total_count
+        total_count = len(all_transactions)
+        page = all_transactions[offset:offset + limit]
+        has_more = offset + len(page) < total_count
 
         return PaginatedResponse(
-            items=transactions,
+            items=page,
             total=total_count,
             limit=limit,
             offset=offset,

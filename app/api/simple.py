@@ -1,8 +1,13 @@
 """
-Simplified API endpoints for slow-ledg integration testing
+Simplified API endpoints for slow-ledg integration testing.
+
+NOTE: the former mock GET/POST /transactions and GET /accounts endpoints
+were removed (transaction-feed integration contract, gap B-1/B-2): they
+were registered before the real routers and shadowed
+/api/v1/transactions and /api/v1/accounts with mock "Mock Vendor" data —
+the root cause of the OKI-69 mock feed.
 """
 
-from datetime import date
 from typing import Dict, Any, Optional, List
 
 from fastapi import APIRouter, HTTPException
@@ -16,13 +21,6 @@ class HealthResponse(BaseModel):
     status: str
     ledger_connected: bool
     version: str
-
-
-class SimpleResponse(BaseModel):
-    success: bool
-    message: str
-    data: Optional[Dict[str, Any]] = None
-    errors: Optional[List[str]] = None
 
 
 router = APIRouter()
@@ -51,112 +49,3 @@ async def root():
         "description": "FastAPI wrapper around ledger-cli",
         "status": "operational"
     }
-
-
-@router.post("/transactions", response_model=SimpleResponse)
-async def create_transaction(transaction_data: Dict[str, Any]):
-    """Create a transaction."""
-    try:
-        # For now, just validate the structure
-        if not transaction_data.get("transaction"):
-            return SimpleResponse(
-                success=False,
-                message="Transaction data required",
-                errors=["Missing transaction field"]
-            )
-
-        # Basic validation
-        transaction = transaction_data["transaction"]
-        if not transaction.get("payee") or not transaction.get("date"):
-            return SimpleResponse(
-                success=False,
-                message="Invalid transaction format",
-                errors=["Missing required fields: payee, date"]
-            )
-
-        return SimpleResponse(
-            success=True,
-            message="Transaction created (mock implementation)",
-            data={"transaction_id": "mock_tx_12345"}
-        )
-
-    except Exception as e:
-        return SimpleResponse(
-            success=False,
-            message=f"Error creating transaction: {str(e)}",
-            errors=[str(e)]
-        )
-
-
-@router.get("/transactions", response_model=SimpleResponse)
-async def list_transactions():
-    """List transactions."""
-    try:
-        # Mock implementation for testing
-        return SimpleResponse(
-            success=True,
-            message="Transactions listed (mock implementation)",
-            data={
-                "transactions": [
-                    {
-                        "id": "mock_tx_1",
-                        "payee": "Mock Vendor",
-                        "date": "2025-01-25",
-                        "amount": 100.00
-                    }
-                ],
-                "total": 1
-            }
-        )
-
-    except Exception as e:
-        return SimpleResponse(
-            success=False,
-            message=f"Error listing transactions: {str(e)}",
-            errors=[str(e)]
-        )
-
-
-@router.get("/accounts", response_model=SimpleResponse)
-async def list_accounts():
-    """List accounts."""
-    try:
-        # Get actual accounts from ledger
-        accounts = await ledger.get_accounts()
-
-        return SimpleResponse(
-            success=True,
-            message="Accounts retrieved successfully",
-            data={
-                "accounts": [{"name": acc.name, "type": acc.account_type} for acc in accounts],
-                "total": len(accounts)
-            }
-        )
-
-    except Exception as e:
-        return SimpleResponse(
-            success=False,
-            message=f"Error listing accounts: {str(e)}",
-            errors=[str(e)]
-        )
-
-
-@router.get("/balance-sheet", response_model=SimpleResponse)
-async def generate_balance_sheet():
-    """Generate balance sheet."""
-    try:
-        # Get actual balance sheet from ledger
-        balance_sheet = await ledger.get_balance_sheet()
-
-        return SimpleResponse(
-            success=True,
-            message="Balance sheet generated successfully",
-            data=balance_sheet
-        )
-
-    except Exception as e:
-        return SimpleResponse(
-            success=False,
-            message=f"Error generating balance sheet: {str(e)}",
-            errors=[str(e)]
-        )
